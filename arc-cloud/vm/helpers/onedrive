@@ -1,0 +1,63 @@
+#!/usr/bin/python3 -I
+"""OneDrive for the Telegram agent, without giving it the OneDrive token.
+
+Installed root-owned in /usr/local/lib/arc and run as taylor through sudo (setup.sh writes the
+sudoers rule). Full read and write, but only these verbs, only under onedrive:, and deletes always
+go to the OneDrive recycle bin (never a hard delete). The OneDrive Personal Vault is off limits.
+
+  onedrive ls [PATH] [-R]      list a folder (-R: 4 levels deep)
+  onedrive cat PATH            file contents to stdout
+  onedrive put PATH            stdin becomes the file (creates or replaces; old one stays in version history)
+  onedrive mkdir PATH
+  onedrive move SRC DST        move or rename a file
+  onedrive delete PATH         a file to the recycle bin
+"""
+import os
+import pwd
+import subprocess
+import sys
+
+CONFIG = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".config/rclone/rclone.conf")
+SAFE = ["--config", CONFIG, "--onedrive-hard-delete=false"]
+
+
+def remote(path):
+    path = path.strip("/") if path not in ("", "/") else ""
+    parts = path.split("/") if path else []
+    if path.startswith("-") or ":" in path or any(p in ("", ".", "..") for p in parts) \
+            or any(ord(c) < 32 for c in path):
+        sys.exit(f"onedrive: not an allowed path: {path!r}")
+    # Off limits to agents: the Personal Vault, and Finance (taxes, statements, housing records).
+    # The answer agent has the web, so anything it can read could leak; these never should.
+    if parts and parts[0].casefold() in ("personal vault", "finance"):
+        sys.exit(f"onedrive: {parts[0]} is off limits to agents")
+    return "onedrive:" + path
+
+
+def rclone(*args, **kw):
+    sys.exit(subprocess.run(["rclone", *SAFE, *args], **kw).returncode)
+
+
+def main(argv):
+    if not argv:
+        sys.exit(__doc__)
+    verb, args = argv[0], argv[1:]
+    if verb == "ls" and len(args) <= 2:
+        deep = "-R" in args
+        rest = [a for a in args if a != "-R"]
+        rclone("lsf", *(["-R", "--max-depth", "4"] if deep else []), remote(rest[0] if rest else ""))
+    elif verb == "cat" and len(args) == 1:
+        rclone("cat", remote(args[0]))
+    elif verb == "put" and len(args) == 1:
+        rclone("rcat", remote(args[0]), stdin=sys.stdin.buffer)
+    elif verb == "mkdir" and len(args) == 1:
+        rclone("mkdir", remote(args[0]))
+    elif verb == "move" and len(args) == 2:
+        rclone("moveto", remote(args[0]), remote(args[1]))
+    elif verb == "delete" and len(args) == 1:
+        rclone("deletefile", remote(args[0]))
+    else:
+        sys.exit(__doc__)
+
+
+main(sys.argv[1:])

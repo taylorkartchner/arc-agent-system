@@ -1,0 +1,67 @@
+#!/usr/bin/python3 -I
+"""GitHub for the Telegram agent, without giving it the deploy keys.
+
+Installed root-owned in /usr/local/lib/arc and run as taylor through sudo (setup.sh writes the
+sudoers rule). Clone any of the VM's repos and push any branch, main included. Only fast-forward
+pushes: a force push or a branch deletion is impossible through here, so history can't be lost.
+
+  repo list                          the repos the VM has keys for
+  repo clone NAME > NAME.bundle      the whole repo as a git bundle; then: git clone NAME.bundle NAME
+  repo push NAME BRANCH < b.bundle   push BRANCH from a bundle made with: git bundle create - BRANCH
+"""
+import os
+import pwd
+import re
+import subprocess
+import sys
+import tempfile
+
+HOME = pwd.getpwuid(os.getuid()).pw_dir
+OWNER = "taylorkartchner"
+GIT = ["git", "-c", "core.hooksPath=/dev/null", "-c", "transfer.fsckObjects=true"]
+
+
+def repos():
+    with open(os.path.join(HOME, ".ssh/config")) as f:
+        return sorted(set(re.findall(r"^Host github-(\S+)$", f.read(), re.M)))
+
+
+def url(name):
+    if name not in repos():
+        sys.exit(f"repo: not one of the VM's repos: {name!r} (repo list)")
+    return f"git@github-{name}:{OWNER}/{name}.git"
+
+
+def run(*args, **kw):
+    r = subprocess.run([*GIT, *args], **kw)
+    if r.returncode:
+        sys.exit(r.returncode)
+
+
+def main(argv):
+    if argv == ["list"]:
+        print("\n".join(repos()))
+    elif len(argv) == 2 and argv[0] == "clone":
+        with tempfile.TemporaryDirectory() as tmp:
+            run("clone", "-q", "--mirror", url(argv[1]), tmp, stdout=sys.stderr)
+            run("-C", tmp, "bundle", "create", "-q", "-", "--all")
+    elif len(argv) == 3 and argv[0] == "push":
+        name, branch = argv[1], argv[2]
+        if not re.fullmatch(r"[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*", branch) or ".." in branch \
+                or branch.startswith("-") or branch.endswith(".lock"):
+            sys.exit(f"repo: bad branch name: {branch!r}")
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = os.path.join(tmp, "in.bundle")
+            with open(bundle, "wb") as f:
+                f.write(sys.stdin.buffer.read())
+            run("init", "-q", "--bare", os.path.join(tmp, "r"), stdout=sys.stderr)
+            ref = f"refs/heads/{branch}"
+            run("-C", os.path.join(tmp, "r"), "fetch", "-q", bundle, f"{ref}:{ref}", stdout=sys.stderr)
+            # No leading "+": GitHub rejects anything that isn't a fast-forward.
+            run("-C", os.path.join(tmp, "r"), "push", "-q", url(name), f"{ref}:{ref}", stdout=sys.stderr)
+        print(f"pushed {branch} to {name}")
+    else:
+        sys.exit(__doc__)
+
+
+main(sys.argv[1:])

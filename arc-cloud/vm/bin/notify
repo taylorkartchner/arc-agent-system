@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Send Taylor a Telegram message, optionally with a file.
+
+usage: notify "text"            | echo text | notify
+       notify --file report.pdf "caption"
+Reads TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID from the environment, or from
+/etc/arc-cloud/secrets.env when run with sudo.
+"""
+import json
+import os
+import sys
+import uuid
+from pathlib import Path
+from urllib.request import Request, urlopen
+
+SECRETS = Path('/etc/arc-cloud/secrets.env')
+
+
+def creds():
+    token, chat = os.environ.get('TELEGRAM_BOT_TOKEN'), os.environ.get('TELEGRAM_CHAT_ID')
+    if not (token and chat) and os.access(SECRETS, os.R_OK):
+        for line in SECRETS.read_text().splitlines():
+            key, _, value = line.partition('=')
+            if key == 'TELEGRAM_BOT_TOKEN':
+                token = value.strip()
+            elif key == 'TELEGRAM_CHAT_ID':
+                chat = value.strip()
+    if not (token and chat):
+        sys.exit('notify: Telegram is not set up (run: arc-connect telegram)')
+    return token, chat
+
+
+def send_text(token, chat, text):
+    for start in range(0, max(len(text), 1), 4000):
+        body = json.dumps({'chat_id': chat, 'text': text[start:start + 4000] or '(empty)',
+                           'disable_web_page_preview': True}).encode()
+        urlopen(Request(f'https://api.telegram.org/bot{token}/sendMessage', data=body,
+                        headers={'Content-Type': 'application/json'}), timeout=30).read()
+
+
+def send_file(token, chat, path, caption):
+    boundary = uuid.uuid4().hex
+    parts = []
+    for name, value in (('chat_id', chat), ('caption', caption[:1024])):
+        parts += [f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()]
+    parts += [f'--{boundary}\r\nContent-Disposition: form-data; name="document"; filename="{Path(path).name}"\r\n'
+              'Content-Type: application/octet-stream\r\n\r\n'.encode(), Path(path).read_bytes(),
+              f'\r\n--{boundary}--\r\n'.encode()]
+    urlopen(Request(f'https://api.telegram.org/bot{token}/sendDocument', data=b''.join(parts),
+                    headers={'Content-Type': f'multipart/form-data; boundary={boundary}'}), timeout=90).read()
+
+
+if __name__ == '__main__':
+    args = sys.argv[1:]
+    token, chat = creds()
+    if args[:1] == ['--file']:
+        send_file(token, chat, args[1], ' '.join(args[2:]))
+    else:
+        send_text(token, chat, ' '.join(args) if args else sys.stdin.read())

@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Scheduled agent jobs on the VM. Each job is a prompt that Codex (or Claude) runs on a timer;
+# the final answer is sent to Telegram and saved under ~/jobs/<name>/runs/.
+set -euo pipefail
+
+JOBS="$HOME/jobs"
+UNIT_DIR=/etc/systemd/system
+
+usage() {
+  cat <<'EOF'
+agent-job new NAME SCHEDULE "PROMPT" [--claude|--codex] [--quiet] [--context "file;file"]
+    SCHEDULE: every 3h | every 30m | daily 08:00 | weekdays 07:30 | mondays 09:00
+              or any systemd OnCalendar string, e.g. "Sat *-*-* 10:00"
+    --claude / --codex  pin this job to one AI (otherwise it follows arc-model)
+    --quiet   only message on failure
+    --context files copied into the job folder before each run (so the agent can read them)
+    Re-running `new` with an existing NAME updates it. A job whose answer starts with
+    "NOTHING NEW" stays silent that run.
+agent-job list                 every job, its schedule, and next run
+agent-job run NAME             run it now (result arrives on Telegram)
+agent-job last NAME            print the most recent result
+agent-job edit NAME            open the prompt in nano
+agent-job pause NAME | resume NAME
+agent-job rm NAME
+EOF
+}
+
+calendar() {
+  local s="$1"
+  case "$s" in
+    every\ *h) echo "*-*-* 00/${s//[^0-9]/}:00:00" ;;
+    every\ *m) echo "*-*-* *:00/${s//[^0-9]/}:00" ;;
+    daily\ *) echo "*-*-* ${s#daily }:00" ;;
+    weekdays\ *) echo "Mon..Fri *-*-* ${s#weekdays }:00" ;;
+    mondays\ *|tuesdays\ *|wednesdays\ *|thursdays\ *|fridays\ *|saturdays\ *|sundays\ *)
+      local d="${s%% *}"; d="${d^}"; echo "${d:0:3} *-*-* ${s#* }:00" ;;
+    *) echo "$s" ;;
+  esac
+}
+
+need_name() { [[ -n "${1:-}" && -d "$JOBS/$1" ]] || { echo "no such job: ${1:-}" >&2; exit 1; }; }
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  new)
+    name="${1:?name}"; schedule="${2:?schedule}"; prompt="${3:?prompt}"; shift 3
+    [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "name: lowercase letters, digits, hyphens" >&2; exit 1; }
+    agent=default; quiet=0; context=""
+    while (($#)); do
+      case "$1" in --claude) agent=claude ;; --codex) agent=codex ;; --quiet) quiet=1 ;;
+        --context) context="${2:?}"; shift ;;
+        *) echo "unknown flag $1" >&2; exit 1 ;; esac
+      shift
+    done
+    oncal="$(calendar "$schedule")"
+    systemd-analyze calendar "$oncal" >/dev/null || { echo "bad schedule: $schedule" >&2; exit 1; }
+    mkdir -p "$JOBS/$name/work" "$JOBS/$name/runs"
+    printf '%s\n' "$prompt" > "$JOBS/$name/prompt.md"
+    printf 'AGENT=%s\nQUIET=%s\nSCHEDULE=%q\nCONTEXT=%q\n' "$agent" "$quiet" "$schedule" "$context" > "$JOBS/$name/job.env"
+    sudo tee "$UNIT_DIR/agent-job-$name.timer" >/dev/null <<EOF
+[Unit]
+Description=agent job $name ($schedule)
+
+[Timer]
+OnCalendar=$oncal
+Persistent=true
+Unit=agent-job@$name.service
+
+[Install]
+WantedBy=timers.target
+EOF
+    sudo systemctl daemon-reload
+    sudo systemctl enable --now "agent-job-$name.timer" >/dev/null
+    echo "created $name — next run: $(systemctl show "agent-job-$name.timer" -p NextElapseUSecRealtime --value)"
+    echo "run it now with: agent-job run $name"
+    ;;
+  list)
+    printf '%-24s %-8s %-22s %s\n' JOB AGENT SCHEDULE "NEXT RUN"
+    for dir in "$JOBS"/*/; do
+      [[ -f "$dir/job.env" ]] || continue
+      name="$(basename "$dir")"; ( source "$dir/job.env"
+      state="$(systemctl is-enabled "agent-job-$name.timer" 2>/dev/null || true)"
+      next="$(systemctl show "agent-job-$name.timer" -p NextElapseUSecRealtime --value)"
+      [[ "$state" == enabled ]] || next="(paused)"
+      printf '%-24s %-8s %-22s %s\n' "$name" "$AGENT" "$SCHEDULE" "$next" )
+    done
+    ;;
+  run) need_name "${1:-}"; sudo systemctl start --no-block "agent-job@$1.service"; echo "started $1; the result will arrive on Telegram" ;;
+  last) need_name "${1:-}"; f="$(ls -1t "$JOBS/$1/runs"/*.md 2>/dev/null | head -1)"; [[ -n "$f" ]] && cat "$f" || echo "no runs yet" ;;
+  edit) need_name "${1:-}"; "${EDITOR:-nano}" "$JOBS/$1/prompt.md" ;;
+  pause) need_name "${1:-}"; sudo systemctl disable --now "agent-job-$1.timer" >/dev/null; echo "paused $1" ;;
+  resume) need_name "${1:-}"; sudo systemctl enable --now "agent-job-$1.timer" >/dev/null; echo "resumed $1" ;;
+  rm)
+    need_name "${1:-}"
+    sudo systemctl disable --now "agent-job-$1.timer" >/dev/null 2>&1 || true
+    sudo rm -f "$UNIT_DIR/agent-job-$1.timer"; sudo systemctl daemon-reload
+    mv "$JOBS/$1" "$JOBS/.removed-$1-$(date +%s)"; echo "removed $1 (files kept in ~/jobs/.removed-*)"
+    ;;
+  *) usage ;;
+esac

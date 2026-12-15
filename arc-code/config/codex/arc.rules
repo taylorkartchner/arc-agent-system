@@ -1,0 +1,5 @@
+# Codex deny rules (execpolicy). Claude's equivalents are in config/claude/settings.json.
+prefix_rule(pattern = ["sudo"], decision = "forbidden")
+prefix_rule(pattern = ["git", "push", ["--force", "-f", "--force-with-lease"]], decision = "forbidden")
+prefix_rule(pattern = ["git", "reset", "--hard"], decision = "forbidden")
+prefix_rule(pattern = ["git", "clean", "-fd"], decision = "forbidden")

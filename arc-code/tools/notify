@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# notify "text": a Windows notification on the laptop (Taylor keeps his phone away while he's here).
+# notify --phone "text": a Telegram message instead, through the VM's bot (the token never lives here).
+set -euo pipefail
+if [[ "${1:-}" == --phone ]]; then
+  shift; msg="${*:-$(cat)}"
+  printf '💻 %s' "$msg" | ssh -o ConnectTimeout=10 -o BatchMode=yes arc-agent-01 'sudo /usr/local/bin/notify'
+  exit
+fi
+msg="${*:-$(cat)}"
+b64="$(printf '%s' "$msg" | iconv -t UTF-16LE | base64 -w0)"
+powershell.exe -NoProfile -NonInteractive -Command "
+\$text = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('$b64'))
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > \$null
+\$xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
+\$t = \$xml.GetElementsByTagName('text'); \$t.Item(0).InnerText = 'Agent'; \$t.Item(1).InnerText = \$text
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new(\$xml))
+" >/dev/null

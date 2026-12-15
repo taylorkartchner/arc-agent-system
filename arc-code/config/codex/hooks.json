@@ -1,0 +1,37 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /home/taylor/coding-projects/ARC/arc-code/hooks/inject_memory_precis.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /home/taylor/coding-projects/ARC/arc-code/hooks/notify_when_done.py start",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /home/taylor/coding-projects/ARC/arc-code/hooks/notify_when_done.py stop",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

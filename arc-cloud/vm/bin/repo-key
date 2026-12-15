@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# repo-key REPO: make (once) this VM's deploy key for one GitHub repo, add its SSH alias
+# github-REPO, and print the public key. deploy.sh registers it on GitHub.
+set -euo pipefail
+repo="${1:?repo}"; key="$HOME/.ssh/deploy_$repo"
+[[ -f "$key" ]] || ssh-keygen -q -t ed25519 -N "" -C "arc-agent-01 deploy $repo${2:+ (write)}" -f "$key"
+grep -q "^Host github-$repo$" "$HOME/.ssh/config" || printf 'Host github-%s\n  HostName github.com\n  User git\n  IdentityFile %s\n  IdentitiesOnly yes\n' \
+  "$repo" "$key" >> "$HOME/.ssh/config"
+cat "$key.pub"

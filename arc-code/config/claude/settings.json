@@ -1,0 +1,52 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /home/taylor/coding-projects/ARC/arc-code/hooks/inject_memory_precis.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /home/taylor/coding-projects/ARC/arc-code/hooks/notify_when_done.py start",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /home/taylor/coding-projects/ARC/arc-code/hooks/notify_when_done.py stop",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "autoMemoryEnabled": false,
+  "skipDangerousModePermissionPrompt": true,
+  "permissions": {
+    "defaultMode": "bypassPermissions",
+    "deny": [
+      "Bash(sudo *)",
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
+      "Bash(git reset --hard*)",
+      "Bash(git clean -fd*)",
+      "Read(~/.ssh/**)",
+      "Read(~/.config/arc/**)",
+      "mcp__claude_ai_Gmail"
+    ]
+  }
+}

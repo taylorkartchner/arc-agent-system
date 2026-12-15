@@ -1,0 +1,15 @@
+[Unit]
+Description=Telegram tasks: voice or text from Taylor becomes a planned handoff
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=taylor
+EnvironmentFile=/etc/arc-cloud/secrets.env
+Environment=PATH=/home/taylor/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 /home/taylor/coding-projects/ARC/arc-cloud/vm/telegram/tasks.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

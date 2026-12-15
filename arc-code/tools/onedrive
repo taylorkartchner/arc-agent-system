@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Is the laptop's OneDrive actually uploading? The VM only sees what reached the cloud, and the
+# Windows client can stop without a sign: on 2026-10-11 OneDrive.exe had not been running for two
+# days and a handoff failed on a folder the cloud had never seen.
+#
+#   onedrive ensure            start the client if it isn't running (prints a line if it had to)
+#   onedrive wait FOLDER...    block until every local file in these OneDrive-relative folders is in
+#                              the cloud at the same size (10 min max); exits 1 listing what's missing
+#
+# The cloud side is read through the VM's rclone (ssh arc-agent-01). Used by arc-cloud/handoff.sh.
+set -uo pipefail
+ONEDRIVE=/mnt/c/Users/taylo/OneDrive
+HOST="${ARC_VM:-arc-agent-01}"
+EXE='C:\Program Files\Microsoft OneDrive\OneDrive.exe'
+
+running() { tasklist.exe /fi "imagename eq OneDrive.exe" 2>/dev/null | grep -qi '^OneDrive.exe'; }
+
+ensure() {
+  running && return 0
+  echo "onedrive: the client wasn't running (sync failed while it was off); starting it"
+  powershell.exe -NoProfile -Command "Start-Process -FilePath '$EXE' -ArgumentList '/background'" >/dev/null 2>&1
+  for _ in 1 2 3 4 5 6; do sleep 5; running && return 0; done
+  echo "onedrive: the client won't start (sync FAILED). Open OneDrive from the Start menu."
+  return 1
+}
+
+# Local files (path relative to the folder) missing from the cloud or a different size there.
+missing() {
+  local f remote
+  for f in "$@"; do
+    f="${f%/}"
+    [[ -d "$ONEDRIVE/$f" ]] || { echo "$f (no such local folder)"; continue; }
+    remote="$(ssh -o ConnectTimeout=15 "$HOST" "rclone lsjson -R --files-only $(printf %q "onedrive:$f") 2>/dev/null || echo '[]'")" \
+      || return 2
+    REMOTE="$remote" python3 - "$ONEDRIVE/$f" "$f" <<'EOF'
+import fnmatch, json, os, sys
+root, rel = sys.argv[1:]
+cloud = {e["Path"]: e["Size"] for e in json.loads(os.environ["REMOTE"] or "[]")}
+skip = ("desktop.ini", "Thumbs.db", "~$*", "*.tmp", ".~lock*", "*.lnk")   # OneDrive never uploads these
+for d, _, files in os.walk(root):
+    for n in files:
+        if any(fnmatch.fnmatch(n, p) for p in skip):
+            continue
+        p = os.path.join(d, n)
+        r = os.path.relpath(p, root).replace(os.sep, "/")
+        if cloud.get(r) != os.path.getsize(p):
+            print(f"{rel}/{r}")
+EOF
+  done
+}
+
+wait_synced() {
+  (($#)) || return 0
+  ensure || return 1
+  local deadline=$((SECONDS + 600)) out rc
+  while :; do
+    out="$(missing "$@")"; rc=$?
+    ((rc == 2)) && { echo "onedrive: can't reach $HOST to check the cloud copy" >&2; return 1; }
+    [[ -z "$out" ]] && return 0
+    if ((SECONDS >= deadline)); then
+      echo "OneDrive still hasn't uploaded these after 10 minutes (paused, signed out, or full?):" >&2
+      head -20 <<<"$out" >&2
+      return 1
+    fi
+    echo "Waiting for OneDrive to upload $(wc -l <<<"$out") file(s)…"
+    sleep 20
+  done
+}
+
+case "${1:-}" in
+  ensure) ensure ;;
+  wait) shift; wait_synced "$@" ;;
+  *) sed -n '2,10p' "$0" >&2; exit 1 ;;
+esac

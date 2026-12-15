@@ -1,0 +1,9 @@
+[Unit]
+Description=Start the next queued handoff when nothing is running
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=taylor
+Environment=HOME=/home/taylor USER=taylor PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/local/bin/handoff queue-tick

@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""One-paragraph state of a handoff's DONE-LIST.json, for the final text and `handoff progress`.
+
+usage: donelist-summary FILE [--expected]
+An item counts as passing only if `passes` is true AND it has non-empty `evidence` (the agent may
+flip it only after running its check, and must say what it saw). Untrusted input: any shape that
+isn't the expected one is reported, never crashed on. --expected says the agent was told to write
+the file, so a missing one is worth a line.
+"""
+import json
+import sys
+from pathlib import Path
+
+MAX_SHOWN = 8
+
+
+def clip(s, n=110):
+    s = " ".join(str(s).split())
+    return s if len(s) <= n else s[:n - 1] + "…"
+
+
+def summarize(text, expected=True):
+    if text is None:
+        return "Done-list: none written." if expected else ""
+    try:
+        items = json.loads(text)["items"]
+        assert isinstance(items, list) and items and all(isinstance(i, dict) for i in items)
+    except Exception:
+        return "Done-list: unreadable (not the expected JSON), so no item counts as passing."
+    bad = [(n, i) for n, i in enumerate(items, 1) if not (i.get("passes") is True and str(i.get("evidence") or "").strip())]
+    lines = [f"Done-list: {len(items) - len(bad)} of {len(items)} pass."]
+    if bad:
+        lines.append("Not passing:")
+        for n, i in bad[:MAX_SHOWN]:
+            note = " (marked passing but no evidence)" if i.get("passes") is True else ""
+            lines.append(f"- {n}. {clip(i.get('requirement', '?'))}{note}")
+        if len(bad) > MAX_SHOWN:
+            lines.append(f"- and {len(bad) - MAX_SHOWN} more")
+    return "\n".join(lines)
+
+
+def main(argv):
+    if not argv:
+        print(__doc__)
+        return 2
+    p = Path(argv[0])
+    try:
+        text = p.read_text() if p.is_file() else None
+    except OSError:
+        text = None
+    out = summarize(text, "--expected" in argv)
+    if out:
+        print(out)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# For agents on the VM: runs the root-owned onedrive helper as taylor (see vm/helpers/onedrive). Installed as /usr/local/bin/onedrive..
+exec sudo -n -u taylor /usr/local/lib/arc/onedrive "$@"

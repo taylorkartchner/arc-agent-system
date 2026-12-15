@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# One-time sign-ins on the VM. Run with no argument to see what is connected.
+set -euo pipefail
+SECRETS=/etc/arc-cloud/secrets.env
+
+has_secret() { sudo grep -q "^$1=." "$SECRETS" 2>/dev/null; }
+
+status() {
+  local model; model="$(cat "$HOME/.config/arc-cloud/agent" 2>/dev/null || echo claude)"
+  mark() { [[ "$1" == "$model" ]] && echo "❌" || echo "➖"; }   # the default AI is required
+  has_secret TELEGRAM_CHAT_ID && echo "✅ Telegram" || echo "❌ Telegram   → arc-connect telegram"
+  "$HOME/.local/bin/claude" auth status >/dev/null 2>&1 && echo "✅ Claude" || echo "$(mark claude) Claude     → arc-connect claude"
+  codex login status >/dev/null 2>&1 && echo "✅ Codex" || echo "$(mark codex) Codex      → arc-connect codex"
+  rclone listremotes 2>/dev/null | grep -q '^onedrive:' && echo "✅ OneDrive" || echo "❌ OneDrive   → run connect-onedrive.sh on your laptop"
+  sudo test -s /home/handoff/.claude-token && echo "✅ Handoffs" || echo "❌ Handoffs   → arc-connect handoff"
+  echo "default AI: $model (arc-model to change)"
+}
+
+telegram() {
+  cat <<'EOF'
+1. In Telegram, open @BotFather, send /newbot, and pick any name (e.g. "My ARC").
+2. BotFather replies with a token like 123456:ABC-xyz. Paste it below (it will not show).
+EOF
+  read -rsp "Bot token: " token; echo
+  [[ "$token" =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]] || { echo "that does not look like a bot token"; exit 1; }
+  name="$(curl -fsS "https://api.telegram.org/bot$token/getMe" | python3 -c 'import json,sys;print(json.load(sys.stdin)["result"]["username"])')"
+  echo "3. Now open https://t.me/$name in Telegram, press Start, and send it any message."
+  chat=""
+  for _ in $(seq 60); do
+    chat="$(curl -fsS "https://api.telegram.org/bot$token/getUpdates" | python3 -c '
+import json,sys
+ups=[u for u in json.load(sys.stdin)["result"] if "message" in u]
+print(ups[-1]["message"]["chat"]["id"] if ups else "")')"
+    [[ -n "$chat" ]] && break
+    sleep 3
+  done
+  [[ -n "$chat" ]] || { echo "no message received within 3 minutes; run arc-connect telegram again"; exit 1; }
+  sudo install -d -m 700 /etc/arc-cloud
+  printf 'TELEGRAM_BOT_TOKEN=%s\nTELEGRAM_CHAT_ID=%s\n' "$token" "$chat" | sudo tee "$SECRETS" >/dev/null
+  sudo chmod 600 "$SECRETS"
+  sudo notify "✅ Connected. This is where your agents will report."
+  echo "Telegram connected — check your phone."
+}
+
+handoff() {
+  echo "Signs in the agent that runs handoffs (it gets its own long-lived Claude token)."
+  echo "Open the link below, approve, then copy the token it prints (starts with sk-ant-oat)."
+  "$HOME/.local/bin/claude" setup-token
+  read -rsp "Paste the token: " token; echo
+  [[ "$token" == sk-ant-* ]] || { echo "that does not look like a Claude token"; exit 1; }
+  printf '%s' "$token" | sudo -u handoff bash -c 'umask 077; cat > ~/.claude-token'
+  sudo install -o answer -g answer -m 600 /home/handoff/.claude-token /home/answer/.claude-token   # Telegram answers share it
+  echo "Handoffs connected."
+}
+
+
+case "${1:-}" in
+  telegram) telegram ;;
+  handoff) handoff ;;
+  codex) codex login --device-auth ;;
+  claude) "$HOME/.local/bin/claude" ;;
+  "") status ;;
+  *) echo "usage: arc-connect [telegram|claude|codex|handoff]" ;;
+esac

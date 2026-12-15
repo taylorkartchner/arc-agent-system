@@ -1,0 +1,20 @@
+# Secrets and local configuration
+.env
+*.env
+credentials.json
+*_credentials.json
+*_token.json
+
+# Runtime state
+logs/
+*.log
+*.lock
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Local backups
+*.bak

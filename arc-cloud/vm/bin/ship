@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# ship ID: merge a finished repo handoff's branch into main and, for a repo the VM runs, deploy it
+# here. Taylor triggers it by replying "ship" to the ✅ handoff text (telegram/tasks.py), so nothing
+# needs the laptop. Runs as taylor. Refuses anything that isn't a clean DONE, doesn't merge, fails a
+# syntax check, or (in ARC) touches the files that define the security model: those wait for a
+# supervised laptop session.
+set -euo pipefail
+die() { echo "$*"; exit 3; }
+id="${1:?usage: ship HANDOFF-ID}"
+[[ "$id" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "bad handoff id: $id"
+d="$HOME/handoffs/$id"; meta="$d/bundle/meta.json"
+[[ -f "$meta" && ! -L "$meta" ]] || die "I can't find handoff $id."
+[[ "$(jq -r '.mode // ""' "$meta")" == repo ]] || die "$id worked in OneDrive; its files are already in place."
+target="$(jq -r '.target // ""' "$meta")"
+[[ "$target" =~ ^taylorkartchner/[A-Za-z0-9._-]+$ ]] || die "bad target in $id"
+repo="${target#*/}"; alias="github-$repo"
+grep -qx "Host $alias" "$HOME/.ssh/config" || die "the VM has no key for $repo"
+first="$(grep -m1 -v '^\s*$' "$d/result.md" 2>/dev/null || true)"
+[[ "$first" == DONE:* ]] || die "$id didn't finish DONE, so I won't merge it."
+
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+git clone -q "git@$alias:$target.git" "$tmp/r" || die "couldn't clone $repo"
+cd "$tmp/r"
+git -c core.hooksPath=/dev/null fetch -q origin "refs/heads/handoff/$id" || die "branch handoff/$id is gone (already shipped?)"
+base="$(git symbolic-ref --short HEAD)"
+changed="$(git diff --name-only "$base...FETCH_HEAD")"
+[[ -n "$changed" ]] || die "handoff/$id has no changes against $base."
+
+PROTECTED='^(arc-cloud/(SECURITY\.md|deploy\.sh|AGENTS\.md|vm/setup\.sh|vm/helpers/|vm/systemd/|vm/telegram/|vm/home/|vm/bin/(ship|handoff|notify|repo-key|agent-job-run))|arc-code/(config/|hooks/|setup\.sh))'
+if [[ "$repo" == ARC ]] && hits="$(grep -E "$PROTECTED" <<<"$changed")"; then
+  die "handoff/$id changes security files, so it waits for a laptop review:
+$(head -8 <<<"$hits")"
+fi
+
+git -c core.hooksPath=/dev/null merge -q --no-ff --no-edit -m "Merge handoff/$id (shipped by Taylor from Telegram)" FETCH_HEAD \
+  || die "handoff/$id doesn't merge cleanly into $base; it needs a follow-up run."
+while IFS= read -r f; do
+  [[ -f "$f" ]] || continue
+  case "$f" in
+    *.sh) bash -n "$f" || die "syntax error in $f; not shipped." ;;
+    *.py) python3 -m py_compile "$f" 2>/dev/null || die "syntax error in $f; not shipped." ;;
+  esac
+done <<<"$changed"
+git -c core.hooksPath=/dev/null push -q origin "$base" || die "push to $repo $base failed (main moved? reply ship again)"
+git -c core.hooksPath=/dev/null push -q origin --delete "handoff/$id" 2>/dev/null || true
+sha="$(git rev-parse --short HEAD)"
+
+deployed=""
+if [[ -d "$HOME/coding-projects/$repo/.git" ]]; then
+  git -C "$HOME/coding-projects/$repo" pull -q --ff-only || die "merged to $base ($sha), but the VM copy didn't update; run deploy.sh"
+  if [[ "$repo" == ARC ]]; then
+    bash "$HOME/coding-projects/ARC/arc-cloud/vm/setup.sh" > "$d/ship-setup.log" 2>&1 \
+      || die "merged to $base ($sha), but VM setup failed; see $d/ship-setup.log"
+  fi
+  deployed=" and live on the VM"
+fi
+echo "Shipped: $id is in $repo $base ($sha)$deployed. $(wc -l <<<"$changed") files."

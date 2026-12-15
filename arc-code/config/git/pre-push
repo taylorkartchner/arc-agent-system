@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Global pre-push guard: blocks non-fast-forward (force) pushes to any remote,
+# from any tool (Claude Code, another agent, or manual git) on this machine.
+# Installed via: git config --global core.hooksPath ~/.githooks
+#
+# A force push is any update where the remote's current commit is not an
+# ancestor of what you're pushing — that's the actual condition --force is
+# needed to override, so checking it here doesn't depend on parsing flags.
+
+remote="$1"
+url="$2"
+zero="0000000000000000000000000000000000000000"
+
+input="$(cat)"
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -z "$local_ref" ] && continue
+  if [ "$remote_sha" != "$zero" ] && [ "$local_sha" != "$zero" ]; then
+    if ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+      echo "BLOCKED by global pre-push hook (~/.githooks/pre-push):" >&2
+      echo "  '$remote_ref' would be a non-fast-forward update on $remote ($url)." >&2
+      echo "  That requires --force, which this machine-wide hook rejects." >&2
+      echo "  To push anyway: temporarily unset with" >&2
+      echo "    git config --global --unset core.hooksPath" >&2
+      exit 1
+    fi
+  fi
+done <<< "$input"
+
+# Chain to a repo-local pre-push hook if this repo has its own (e.g. husky, pre-commit).
+repo_hook="$(git rev-parse --git-dir 2>/dev/null)/hooks/pre-push"
+if [ -n "$repo_hook" ] && [ -x "$repo_hook" ] && [ "$repo_hook" != "$0" ]; then
+  printf '%s' "$input" | "$repo_hook" "$remote" "$url"
+  exit $?
+fi
+
+exit 0

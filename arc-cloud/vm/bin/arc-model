@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Show or set which AI runs everything on this VM: scheduled jobs
+# that don't pin their own model. Individual jobs can still use --claude or --codex.
+set -euo pipefail
+FILE="$HOME/.config/arc-cloud/agent"
+current() { [[ -s "$FILE" ]] && cat "$FILE" || echo claude; }
+
+case "${1:-}" in
+  "") echo "default AI: $(current)   (change with: arc-model claude | arc-model codex)" ;;
+  claude|codex)
+    if [[ "$1" == codex ]] && ! codex login status >/dev/null 2>&1; then
+      echo "Codex is not signed in on this VM yet. Run: arc-connect codex"; exit 1
+    fi
+    if [[ "$1" == claude ]] && ! "$HOME/.local/bin/claude" auth status >/dev/null 2>&1; then
+      echo "Claude is not signed in on this VM yet. Run: arc-connect claude"; exit 1
+    fi
+    mkdir -p "$(dirname "$FILE")"; echo "$1" > "$FILE"
+    echo "default AI is now $1 (scheduled jobs without --claude/--codex)" ;;
+  *) echo "usage: arc-model [claude|codex]"; exit 1 ;;
+esac

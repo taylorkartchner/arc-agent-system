@@ -1,0 +1,41 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Shell scripts parse
+        run: |
+          fail=0
+          while read -r f; do
+            first="$(head -n1 "$f")"; [[ "$first" =~ ^\#!.*(bash|/sh) ]] || continue
+            if bash -n "$f"; then echo "ok    $f"; else echo "FAIL  $f"; fail=1; fi
+          done < <(git ls-files)
+          exit $fail
+
+      - name: Python compiles
+        run: |
+          fail=0
+          while read -r f; do
+            first="$(head -n1 "$f")"; [[ "$f" == *.py || "$first" =~ ^\#!.*python ]] || continue
+            if python -m py_compile "$f"; then echo "ok    $f"; else echo "FAIL  $f"; fail=1; fi
+          done < <(git ls-files)
+          exit $fail
+
+      - name: Tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Example vault passes the vault checker
+        run: python arc-code/tools/vault_check.py --vault examples/vault --quiet

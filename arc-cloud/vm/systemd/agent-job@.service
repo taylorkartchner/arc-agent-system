@@ -1,0 +1,13 @@
+[Unit]
+Description=agent job %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=taylor
+EnvironmentFile=-/etc/arc-cloud/secrets.env
+Environment=PATH=/home/taylor/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/local/bin/agent-job-run %i
+TimeoutStartSec=45min
+Nice=5
